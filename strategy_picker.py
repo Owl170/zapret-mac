@@ -19,6 +19,11 @@ def rank(rows):
     return youtube, total
 
 
+def invalidate_confirmation(root):
+    z.write_json(root / 'runtime' / 'strategy-selection.json',
+                 dict(schema=SCHEMA, accepted=False, selected=None))
+
+
 def select(root=z.ROOT):
     z.require_mac(True)
     root = Path(root)
@@ -96,8 +101,7 @@ def select(root=z.ROOT):
             if recover(root, previous, report, accept):
                 return True
             print('Ни один профиль не подтвердил все этапы подключения и обновления Discord.')
-            z.write_json(root / 'runtime' / 'strategy-selection.json',
-                         dict(schema=SCHEMA, accepted=False, selected=None))
+            invalidate_confirmation(root)
             return False
         except BaseException as error:
             failure = error

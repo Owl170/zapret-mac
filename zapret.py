@@ -1282,15 +1282,15 @@ def confirmed_strategy(root, cfg):
 
 
 def connect(root=ROOT):
-    from strategy_picker import complete, select
-    cfg = config(root)
-    if confirmed_strategy(root, cfg):
-        with control_lock(root):
+    from strategy_picker import complete, invalidate_confirmation, select
+    with control_lock(root):
+        if confirmed_strategy(root, config(root)):
             restart(root)
             print('Проверяем сохранённую стратегию в текущей сети…', flush=True)
             if complete(network_tests(root, quiet=True)):
                 return True
-        print('Сохранённая стратегия не прошла проверку. Запускаем новый подбор.', flush=True)
+            invalidate_confirmation(root)
+            print('Сохранённая стратегия не прошла проверку. Запускаем новый подбор.', flush=True)
     return select(root)
 
 
@@ -1312,20 +1312,18 @@ def configure_install(root=ROOT, resume=False):
         accepted = select(root)
     except (Error, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print('Автоподбор не завершён:', error)
-    if config(root)['autostart'] and (accepted or PLIST.exists()):
-        with control_lock(root):
+    with control_lock(root):
+        cfg = config(root)
+        if cfg['autostart'] and accepted and confirmed_strategy(root, cfg):
             autostart(True, root)
-    elif config(root)['autostart']:
+            return True
         if resume and not is_running(root):
-            with control_lock(root):
-                start(root)
-        print('Автозапуск отложен до успешного подбора. Откройте service.command и выберите 3.')
-    else:
-        if resume and not is_running(root):
-            with control_lock(root):
-                start(root)
-        print('Сохранено отключение автозапуска.')
-    return accepted
+            start(root)
+        if not cfg['autostart']:
+            print('Сохранено отключение автозапуска.')
+        elif not PLIST.exists():
+            print('Автозапуск отложен до успешного подбора. Откройте service.command и выберите 3.')
+        return accepted and confirmed_strategy(root, cfg)
 
 
 def menu(root=ROOT):

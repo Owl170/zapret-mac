@@ -134,6 +134,16 @@ class AutoStrategyTests(unittest.TestCase):
             z.connect(self.root)
         restart.assert_called_once_with(self.root)
         select.assert_called_once_with(self.root)
+        self.assertFalse(z.confirmed_strategy(self.root, self.saved))
+
+    def test_interrupted_retuning_leaves_failed_confirmation_invalid(self):
+        z.write_json(self.root / 'runtime/strategy-selection.json',
+                     dict(schema=SCHEMA, accepted=True, selected=self.saved['strategy']))
+        with patch.object(picker, 'select', side_effect=KeyboardInterrupt), patch.object(z, 'restart'), \
+                patch.object(z, 'network_tests', return_value=self.rows()):
+            with self.assertRaises(KeyboardInterrupt):
+                z.connect(self.root)
+        self.assertFalse(z.confirmed_strategy(self.root, self.saved))
 
     def test_current_confirmation_that_still_passes_does_not_retune(self):
         z.write_json(self.root / 'runtime/strategy-selection.json',
@@ -197,6 +207,8 @@ class AutostartDefaultsTests(unittest.TestCase):
         self.plist = self.root / 'daemon.plist'
 
     def test_install_setup_enables_autostart_by_default(self):
+        z.write_json(self.root / 'runtime/strategy-selection.json',
+                     dict(schema=SCHEMA, accepted=True, selected=z.DEFAULTS['strategy']))
         with patch.object(picker, 'select', return_value=True) as select, patch.object(z, 'autostart') as automatic:
             z.configure_install(self.root)
         select.assert_called_once_with(self.root)
@@ -220,6 +232,15 @@ class AutostartDefaultsTests(unittest.TestCase):
         with patch.object(picker, 'select', return_value=False), patch.object(z, 'autostart') as automatic:
             z.configure_install(self.root)
         automatic.assert_not_called()
+
+    def test_failed_upgrade_keeps_installed_but_stopped_daemon_stopped(self):
+        self.plist.write_bytes(b'old daemon')
+        with patch.object(z, 'PLIST', self.plist), patch.object(picker, 'select', return_value=False), \
+                patch.object(z, 'autostart') as automatic, patch.object(z, 'start') as start:
+            self.assertFalse(z.configure_install(self.root, resume=False))
+        automatic.assert_not_called()
+        start.assert_not_called()
+        self.assertEqual(self.plist.read_bytes(), b'old daemon')
 
     def test_disabled_autostart_update_resumes_previous_manual_service(self):
         z.write_json(self.root / 'config.json', dict(z.DEFAULTS, autostart=False))
