@@ -24,7 +24,7 @@ UPDATE_MANIFEST = ('https://updates.discord.com/distributions/app/manifests/late
 UPDATE_HOST = 'stable.dl2.discordapp.net'
 CHECKS = ('DiscordApp', 'DiscordScript', 'DiscordAPI', 'DiscordWebSocket',
           'DiscordUpdateAPI', 'DiscordUpdateManifest', 'DiscordUpdateDownload')
-SCHEMA = 3
+SCHEMA = 4
 FAMILY_CHECKS = tuple(name + 'IPv' + str(family) for family in (4, 6) for name in CHECKS[:2])
 GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 

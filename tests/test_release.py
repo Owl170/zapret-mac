@@ -32,7 +32,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue((self.root / 'VOICE.md').read_text(encoding='utf-8').startswith('# Голос Discord на Mac: версия 0.3.0'))
         manifest = json.loads((self.root / 'PROVENANCE.json').read_text(encoding='utf-8'))
         self.assertEqual(manifest['version'], '0.3.0')
-        self.assertEqual(manifest['flowseal_tag'], '1.10.3')
+        self.assertEqual(manifest['flowseal_tag'], '2.0.0')
         self.assertFalse(manifest['discord_voice_tested'])
         self.assertEqual(manifest['validation']['python_tests_passed'], 49)
         self.assertNotIn('python_tests_run', manifest['validation'])

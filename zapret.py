@@ -7,6 +7,7 @@ import concurrent.futures
 import contextlib
 import csv
 import datetime as dt
+import hashlib
 import ipaddress
 import json
 import os
@@ -46,6 +47,14 @@ LIST_FILES = ['list-general.txt', 'list-google.txt', 'list-exclude.txt',
               'ipset-all.txt', 'ipset-exclude.txt']
 USER_FILES = ['list-general-user.txt', 'list-exclude-user.txt',
               'ipset-user.txt', 'ipset-exclude-user.txt']
+# 1.x did not record the hashes of installed vendor defaults.
+V1_LIST_HASHES = {
+    'list-general.txt': '9ff3ae9e4bf0edbcf8fecb1bba7aac951aace2036cdb732ec3ef65dfc6db443b',
+    'list-google.txt': '4104b8f5119f76a3642e3176987bbcf817d98daa4899a7ecf9ee2c254958e33b',
+    'list-exclude.txt': 'c5eaabb284d9e5c11340454c0d11776f8b62f519e4d71e41254f757de7bbc0d0',
+    'ipset-all.txt': '19123a22bf1108815c07bda3cda8df282b30bd63e4939949928969c0fd195873',
+    'ipset-exclude.txt': '96c03954012765ce4ab03b9c30f29ab1ca1b698c6752224d03828e6d182eb0fc',
+}
 
 
 class Error(Exception):
@@ -172,7 +181,7 @@ def config(root=ROOT):
 
 
 def entries(text, kind, allow_empty=False):
-    values = []
+    values = {}
     for line in text.lstrip('\ufeff').splitlines():
         line = line.split('#', 1)[0].strip()
         if not line:
@@ -188,11 +197,10 @@ def entries(text, kind, allow_empty=False):
             domain = line.removeprefix('^')
             if len(domain) > 253 or not re.fullmatch(r'[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?', domain):
                 raise Error(f'Некорректный домен: {line}')
-        if line not in values:
-            values.append(line)
+        values[line] = None
     if not values and not allow_empty:
         raise Error('Получен пустой список; прежняя версия сохранена.')
-    return values
+    return list(values)
 
 
 def load_entries(path, kind, allow_empty=True):
@@ -234,13 +242,16 @@ def engine_args(cfg, root=ROOT, socks=False):
         args.append('--socks')
     elif cfg['ipv6']:
         args += ['--bind-iface6=lo0', '--bind-linklocal=force', '--bind-wait-ip=10']
-    native = strategies(root)[cfg['strategy']]['args']
+    strategy = strategies(root)[cfg['strategy']]
+    native = strategy['args']
     exclusions = [f'--hostlist-exclude={rt / "excluded_hosts.txt"}',
                   f'--ipset-exclude={rt / "excluded_ips.txt"}']
     profiles = [(['--filter-tcp=443', f'--hostlist={rt / "google.txt"}'], native),
                 (['--filter-tcp=' + ('1024-65535' if cfg['voice_udp'] else '2053,2083,2087,2096,8443'),
                   '--hostlist-domains=discord.media,discord.gg'], native),
                 (['--filter-tcp=80,443', f'--hostlist={rt / "general.txt"}'], native)]
+    if 'video_args' in strategy:
+        profiles.insert(0, (['--filter-tcp=443', '--hostlist-domains=googlevideo.com'], strategy['video_args']))
     if cfg['ipset'] != 'none':
         scope = [f'--ipset={rt / "ips.txt"}'] if cfg['ipset'] == 'loaded' else []
         profiles.append((['--filter-tcp=80,443,8443'] + scope, native))
@@ -795,7 +806,7 @@ def update_lists(root=ROOT):
 def check_updates(root=ROOT):
     remote = json.loads(download(API_URL))
     print('Последний релиз Flowseal:', remote['tag_name'])
-    print('Списки в комплекте: Flowseal 1.10.3; macOS-стратегии: собственные tpws-профили.')
+    print('Списки в комплекте: Flowseal 2.0.0. Для macOS используются профили tpws.')
     print(remote['html_url'])
     print('Обновление Windows-релиза не устанавливается как macOS-программа.')
 
@@ -1101,6 +1112,8 @@ def status(root=ROOT):
     print('Сервис:', 'ЗАПУЩЕН' if active and get_state(root).get('phase') == 'running' else 'ОСТАНОВЛЕН / ЗАПУСКАЕТСЯ')
     print('Активная стратегия:', get_state(root).get('strategy', '—'))
     print('Выбранная стратегия:', cfg['strategy'])
+    print('Последний сохранённый подбор Discord:',
+          'профиль подтверждён' if confirmed_strategy(root, cfg) else 'рабочий профиль не подтверждён')
     print('Автозапуск:', PLIST.exists())
     print('UDP Discord:', 'экспериментальный режим включён' if cfg['voice_udp'] else 'отключён')
 
@@ -1141,8 +1154,23 @@ def install(binary, source=SOURCE, root=ROOT):
     for src, _, _ in copies:
         if not src.is_file():
             raise Error(f'Отсутствует файл установки: {src}')
-    contents = {dst: (src.read_bytes(), mode) for src, dst, mode in copies
-                if dst.parent != root / 'lists' or not dst.exists()}
+    installation = root / 'installation.json'
+    metadata = json.loads(installation.read_text()) if installation.exists() else {}
+    if not isinstance(metadata, dict):
+        raise Error('Некорректный файл installation.json.')
+    old_hashes = metadata.get('vendor_lists', V1_LIST_HASHES)
+    if not isinstance(old_hashes, dict):
+        raise Error('Некорректные контрольные суммы установленных списков.')
+    vendor_hashes = {}
+    contents = {}
+    for src, dst, mode in copies:
+        if dst.parent == root / 'lists' and dst.exists():
+            if dst.name not in LIST_FILES or hashlib.sha256(dst.read_bytes()).hexdigest() != old_hashes.get(dst.name):
+                continue  # Preserve user files and locally edited defaults.
+        data = src.read_bytes()
+        contents[dst] = data, mode
+        if dst.parent == root / 'lists' and dst.name in LIST_FILES:
+            vendor_hashes[dst.name] = hashlib.sha256(data).hexdigest()
 
     # Check new strategies, preserved lists/configuration and the compiled engine
     # without modifying the previous installation.
@@ -1150,9 +1178,9 @@ def install(binary, source=SOURCE, root=ROOT):
         stage = Path(temporary)
         atomic_write(stage / 'strategies.json', contents[root / 'strategies.json'][0])
         shutil.copytree(root / 'lists' if (root / 'lists').is_dir() else source / 'lists', stage / 'lists')
-        for src, dst, _ in copies:
-            if dst.parent == root / 'lists' and not (stage / 'lists' / dst.name).exists():
-                shutil.copy2(src, stage / 'lists' / dst.name)
+        for dst, (data, _) in contents.items():
+            if dst.parent == root / 'lists':
+                (stage / 'lists' / dst.name).write_bytes(data)
         cfg = dict(DEFAULTS)
         if (root / 'config.json').exists():
             saved = json.loads((root / 'config.json').read_text(encoding='utf-8'))
@@ -1185,7 +1213,7 @@ def install(binary, source=SOURCE, root=ROOT):
             directory.chmod(0o755)
         for dst, (content, mode) in contents.items():
             atomic_write(dst, content, mode)
-        write_json(root / 'installation.json', dict(user_uid=user.pw_uid))
+        write_json(installation, dict(metadata, user_uid=user.pw_uid, vendor_lists=vendor_hashes))
         if not (root / 'config.json').exists():
             write_json(root / 'config.json', DEFAULTS)
         prepare_lists(root)
@@ -1243,41 +1271,61 @@ def choose_strategy(root=ROOT):
             restart(root)
 
 
-def connect(root=ROOT):
-    from strategy_picker import complete, select
+def confirmed_strategy(root, cfg):
     from discord_probe import SCHEMA
-    cfg = config(root)
     try:
         saved = json.loads((root / 'runtime/strategy-selection.json').read_text())
     except (FileNotFoundError, ValueError):
         saved = {}
-    if (isinstance(saved, dict) and saved.get('schema') == SCHEMA
-            and saved.get('accepted') is True and saved.get('selected') == cfg['strategy']):
+    return (isinstance(saved, dict) and saved.get('schema') == SCHEMA
+            and saved.get('accepted') is True and saved.get('selected') == cfg['strategy'])
+
+
+def connect(root=ROOT):
+    from strategy_picker import complete, select
+    cfg = config(root)
+    if confirmed_strategy(root, cfg):
         with control_lock(root):
             restart(root)
             print('Проверяем сохранённую стратегию в текущей сети…', flush=True)
             if complete(network_tests(root, quiet=True)):
-                return
+                return True
         print('Сохранённая стратегия не прошла проверку. Запускаем новый подбор.', flush=True)
-        select(root)
-    else:
-        select(root)
+    return select(root)
+
+
+def select_and_start(root=ROOT, *, retry_saved=False):
+    from strategy_picker import select
+    accepted = connect(root) if retry_saved else select(root)
+    if accepted:
+        with control_lock(root):
+            cfg = config(root)
+            if cfg['autostart'] and not PLIST.exists() and confirmed_strategy(root, cfg):
+                autostart(True, root)
+    return accepted
 
 
 def configure_install(root=ROOT, resume=False):
     from strategy_picker import select
+    accepted = False
     try:
-        select(root)
+        accepted = select(root)
     except (Error, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print('Автоподбор не завершён:', error)
-    if config(root)['autostart']:
+    if config(root)['autostart'] and (accepted or PLIST.exists()):
         with control_lock(root):
             autostart(True, root)
+    elif config(root)['autostart']:
+        if resume and not is_running(root):
+            with control_lock(root):
+                start(root)
+        print('Автозапуск отложен до успешного подбора. Откройте service.command и выберите 3.')
     else:
         if resume and not is_running(root):
             with control_lock(root):
                 start(root)
         print('Сохранено отключение автозапуска.')
+    return accepted
 
 
 def menu(root=ROOT):
@@ -1295,13 +1343,12 @@ def menu(root=ROOT):
             if choice == '0':
                 return
             if choice == '1':
-                connect(root)
+                select_and_start(root, retry_saved=True)
             elif choice == '2':
                 with control_lock(root):
                     stop(root)
             elif choice == '3':
-                from strategy_picker import select
-                select(root)
+                select_and_start(root)
             elif choice == '4':
                 from voice_controller import voice_menu
                 voice_menu(root)
@@ -1357,8 +1404,7 @@ def main():
                 'hosts-apply': lambda: manage_hosts(True), 'hosts-remove': lambda: manage_hosts(False),
                 'autostart-on': lambda: autostart(True), 'autostart-off': lambda: autostart(False)}
     from voice_controller import voice_menu, show_status, observe
-    from strategy_picker import select
-    commands['auto-strategy'] = select
+    commands['auto-strategy'] = select_and_start
     from application_update import update
     commands['update-app'] = update
     commands.update({'voice-menu': voice_menu, 'voice-status': show_status, 'voice-observe': observe})
@@ -1372,7 +1418,8 @@ def main():
                     print('Уже установлена актуальная версия ZapretMac: ' + version(ROOT) + '.')
                     return
             resume = install(args.engine)
-        configure_install(resume=resume)
+        if not configure_install(resume=resume):
+            raise Error('Файлы установлены. Подключение Discord не подтверждено. Проверьте пункт 6 в service.command.')
     else:
         read_or_interactive = {'supervise', 'menu', 'voice-menu', 'voice-status', 'voice-observe',
                                'status', 'diagnostics', 'test-sites', 'check-updates', 'auto-strategy', 'update-app'}

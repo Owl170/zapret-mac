@@ -130,7 +130,7 @@ jobs:
                     'For Discord voice run voice.command and choose 1.\n\n'
                     'Discord UDP is experimental. A successful PF self-test and an actual '
                     'two-way call on your Mac are required to confirm voice support.\n\n'
-                    '[Installation guide](https://github.com/Owl170/zapret-mac#установка-и-запуск)\n\n')
+                    '[Installation guide](https://github.com/Owl170/zapret-mac#установка)\n\n')
           Path('dist/release-notes.md').write_text(header + os.environ.get('RELEASE_CHANGELOG', ''), encoding='utf-8')
           PY
       - name: Publish GitHub Release with ZIP and checksum

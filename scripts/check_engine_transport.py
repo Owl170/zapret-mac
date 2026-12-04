@@ -90,15 +90,15 @@ def receive_exact(sock, length):
     return bytes(data)
 
 
-def exchange_http(client, secure, certificate):
+def exchange_http(client, secure, certificate, hostname):
     stream = client
     if secure:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.load_verify_locations(cafile=str(certificate))
-        stream = context.wrap_socket(client, server_hostname='www.example.invalid')
+        stream = context.wrap_socket(client, server_hostname=hostname)
     with stream:
-        stream.sendall(b'GET /probe HTTP/1.1\r\nHost: www.example.invalid\r\nConnection: close\r\n\r\n')
+        stream.sendall(f'GET /probe HTTP/1.1\r\nHost: {hostname}\r\nConnection: close\r\n\r\n'.encode('ascii'))
         received = bytearray()
         while len(received) <= len(BODY) + 16384:
             chunk = stream.recv(4096)
@@ -110,7 +110,8 @@ def exchange_http(client, secure, certificate):
             raise RuntimeError('Response did not arrive intact')
 
 
-def check_case(binary, strategy, options, secure, certificate, key, transparent_root=None):
+def check_case(binary, strategy, options, secure, certificate, key, transparent_root=None,
+               hostname='www.example.invalid'):
     errors = []
     with socket.socket() as listener, tempfile.TemporaryFile() as log:
         listener.bind(('127.0.0.1', 0)); listener.listen(1); listener.settimeout(8)
@@ -142,7 +143,7 @@ def check_case(binary, strategy, options, secure, certificate, key, transparent_
                         normalized = bytes(data).lstrip(b'\r\n').lower()
                         if not normalized.startswith(b'get /probe http/1.1\r\n'):
                             raise RuntimeError('HTTP request changed unexpectedly')
-                        if b'host: www.example.invalid\r\n' not in normalized:
+                        if f'host: {hostname}\r\n'.encode('ascii') not in normalized:
                             raise RuntimeError('HTTP Host missing')
                         stream.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: ' +
                                        str(len(BODY)).encode() + b'\r\nConnection: close\r\n\r\n' + BODY)
@@ -167,14 +168,14 @@ def check_case(binary, strategy, options, secure, certificate, key, transparent_
                 z.wait_ready(child)
                 command = ['/usr/bin/sudo', '-u', '#' + str(z.original_user().pw_uid), '--',
                            sys.executable, str(Path(__file__).resolve()), '--probe-client',
-                           '--certificate', str(certificate)]
+                           '--certificate', str(certificate), '--hostname', hostname]
                 if secure:
                     command.append('--tls')
                 result = subprocess.run(command, capture_output=True, text=True, timeout=12)
                 if result.returncode:
                     raise RuntimeError('Non-root transparent client failed: ' + (result.stdout + result.stderr)[:8000])
             else:
-                check_socks(child, proxy_port, endpoint, secure, certificate)
+                check_socks(child, proxy_port, endpoint, secure, certificate, hostname)
         except BaseException as error:
             failure = error
         finally:
@@ -213,7 +214,7 @@ def check_case(binary, strategy, options, secure, certificate, key, transparent_
                                f'{failure or errors or "worker/sanitizer failure"}\n{diagnostics}')
 
 
-def check_socks(child, proxy_port, endpoint, secure, certificate):
+def check_socks(child, proxy_port, endpoint, secure, certificate, hostname):
     end = time.monotonic() + 8
     while True:
         if child.poll() is not None:
@@ -234,7 +235,7 @@ def check_socks(child, proxy_port, endpoint, secure, certificate):
         if response[:3] != b'\x05\x00\x00' or response[3] not in (1, 4):
             raise RuntimeError('SOCKS connection failed: ' + repr(response))
         receive_exact(client, 6 if response[3] == 1 else 18)
-        exchange_http(client, secure, certificate)
+        exchange_http(client, secure, certificate, hostname)
 
 
 def main(argv=None):
@@ -244,6 +245,8 @@ def main(argv=None):
     parser.add_argument('--probe-client', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--certificate', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--tls', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--hostname', choices=('www.example.invalid', 'fixture.googlevideo.com'),
+                        default='www.example.invalid', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if sys.platform != 'darwin':
         raise SystemExit('Run the compiled native-engine check on macOS.')
@@ -251,7 +254,7 @@ def main(argv=None):
         if os.geteuid() == 0 or not args.certificate:
             raise SystemExit('The transparent probe needs a non-root client and a test certificate.')
         with socket.create_connection((TEST4, 443 if args.tls else 80), timeout=5) as client:
-            exchange_http(client, args.tls, args.certificate)
+            exchange_http(client, args.tls, args.certificate, args.hostname)
         return
     if not args.binary:
         parser.error('binary is required')
@@ -280,7 +283,12 @@ def main(argv=None):
             for secure in (False, True):
                 check_case(args.binary.resolve(), name, value['args'], secure, certificate, key, transparent_root)
                 print(f'PASS: {name} {"TLS" if secure else "HTTP"} {"transparent PF" if args.transparent else "SOCKS"} transport', flush=True)
-    print(f'PASS: {len(profiles) * 2} native {"transparent PF" if args.transparent else "SOCKS"} TCP transport cases')
+            if 'video_args' in value:
+                check_case(args.binary.resolve(), name, value['video_args'], True, certificate, key,
+                           transparent_root, hostname='fixture.googlevideo.com')
+                print(f'PASS: {name} googlevideo TLS transport', flush=True)
+    count = len(profiles) * 2 + sum('video_args' in value for value in profiles.values())
+    print(f'PASS: {count} native {"transparent PF" if args.transparent else "SOCKS"} TCP transport cases')
 
 
 if __name__ == '__main__':

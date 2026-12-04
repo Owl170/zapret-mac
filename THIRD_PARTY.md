@@ -1,7 +1,7 @@
 # Third-party components
 
 - `engine/tpws`: official `bol-van/zapret` tpws sources based on commit `c4d0b1990129dce2b28095277173ee0d7702d304`, with the local compatibility patch described below. Source: https://github.com/bol-van/zapret/tree/c4d0b1990129dce2b28095277173ee0d7702d304/tpws. License: `licenses/zapret-MIT.txt`; individual headers retain their own notices, including uthash, OpenBSD tree/PF definitions and epoll-shim.
-- `lists/*.txt` (excluding newly created `*-user.txt`) and `targets.txt`: Flowseal `zapret-discord-youtube` tag `1.10.3`, commit `865da4f` as shown by the release. Source: https://github.com/Flowseal/zapret-discord-youtube/tree/1.10.3. License: `licenses/Flowseal-LICENSE.txt`.
+- The vendor lists, targets, and Discord UDP payload come from Flowseal 2.0.0, commit `7c8937de28e0cf6534e565f2ee3820450018e7f0`. The macOS package ships the full `.service/ipset-service.txt` as `lists/ipset-all.txt`, and `utils/targets.txt` as `targets.txt`. The upstream license is included in `licenses/Flowseal-LICENSE.txt`. [Tagged sources](https://github.com/Flowseal/zapret-discord-youtube/tree/2.0.0)
 - `payloads/discord-fake.bin`: unchanged `bin/ACTIVE_DISCORD_UDP.bin` from that same Flowseal release; attribution and license are retained. Only used by the experimental local UDP relay.
 - epoll-shim is bundled in upstream tpws. Its MIT notice from the original project is included at `licenses/epoll-shim-LICENSE`. Source: https://github.com/jiixyj/epoll-shim/blob/master/LICENSE.
 

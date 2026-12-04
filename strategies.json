@@ -1,4 +1,6 @@
 {
+  "flowseal2-media": {"title": "Flowseal 2 для Mac: отдельная стратегия видеосерверов YouTube", "args": ["--tlsrec=midsld", "--split-pos=1", "--hostcase"], "video_args": ["--split-pos=2,sld+2,midsld+2,endhost-3"]},
+  "flowseal2-media-sni": {"title": "Flowseal 2 для Mac: TLS по имени сервера и отдельное разбиение видео", "args": ["--tlsrec=host+1", "--split-pos=1,midsld"], "video_args": ["--tlsrec=sniext+1", "--split-pos=2,sld+2,midsld+2,endhost-3"]},
   "split": {"title": "Разбиение TCP по имени домена", "args": ["--split-pos=1,midsld", "--hostcase"]},
   "split-disorder": {"title": "Разбиение TCP с изменением порядка", "args": ["--split-pos=1,midsld", "--disorder", "--hostcase"]},
   "split-small": {"title": "Короткие первые TCP-сегменты", "args": ["--split-pos=1,2", "--hostcase"]},

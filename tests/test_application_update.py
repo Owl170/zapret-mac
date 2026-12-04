@@ -210,7 +210,8 @@ class UpdateValidationTests(unittest.TestCase):
                     patch.object(u, 'latest_release', return_value=(remote, '1.1.99')), \
                     patch.object(u, 'verified_archive', return_value=data), \
                     patch.object(u, 'build_engine', side_effect=lambda source: source / 'engine/tpws/tpws'), \
-                    patch.object(u.subprocess, 'run', side_effect=install), patch.dict(os.environ, SUDO_UID='501'):
+                    patch.object(u.subprocess, 'run', side_effect=install), \
+                    patch.object(os, 'environ', dict(os.environ, SUDO_UID='501')):
                 self.assertTrue(u.update(root))
             self.assertFalse(paths[0].exists())
 

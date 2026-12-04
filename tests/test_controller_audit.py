@@ -185,6 +185,18 @@ class ControllerAuditTests(unittest.TestCase):
         self.assertEqual(external.read_text(), 'preserve me')
         self.assertEqual((self.root / 'zapret.py').read_bytes(), (z.SOURCE / 'zapret.py').read_bytes())
 
+    def test_upgrade_refreshes_stock_ipset_and_keeps_user_edits(self):
+        lists = self.root / 'lists'
+        (lists / 'ipset-all.txt').write_bytes(b'203.0.113.113/32\r\n')
+        (lists / 'list-general.txt').write_bytes(b'my.custom.example\n')
+        (lists / 'ipset-user.txt').write_bytes(b'198.51.100.10/32\n')
+        with patch.object(z, 'require_mac'), patch.object(z, 'original_user', return_value=SimpleNamespace(pw_uid=501)), \
+                patch.object(z, 'stop'), patch.object(z, 'run'):
+            z.install(z.SOURCE / 'zapret.py', root=self.root)
+        self.assertEqual((lists / 'ipset-all.txt').read_bytes(), (z.SOURCE / 'lists/ipset-all.txt').read_bytes())
+        self.assertEqual((lists / 'list-general.txt').read_bytes(), b'my.custom.example\n')
+        self.assertEqual((lists / 'ipset-user.txt').read_bytes(), b'198.51.100.10/32\n')
+
     def test_non_object_configuration_is_rejected_as_a_controlled_error(self):
         for saved in (None, [], 'split', 42):
             with self.subTest(saved=saved):
@@ -199,7 +211,7 @@ class ControllerAuditTests(unittest.TestCase):
         fake_pwd = SimpleNamespace(getpwuid=Mock(side_effect=KeyError('deleted user')))
         with patch.dict(sys.modules, {'pwd': fake_pwd}), patch.object(os, 'getuid', return_value=0, create=True):
             for uid in ('invalid', '501', '-1'):
-                with self.subTest(uid=uid), patch.dict(os.environ, {'SUDO_UID': uid}):
+                with self.subTest(uid=uid), patch.object(os, 'environ', dict(os.environ, SUDO_UID=uid)):
                     with self.assertRaises(z.Error):
                         z.original_user()
 

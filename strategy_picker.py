@@ -46,10 +46,22 @@ def select(root=z.ROOT):
             print('Сохранена и включена стратегия:', name, flush=True)
             print('Проверены страница, JavaScript, API, WebSocket и доступ к обновлению Discord; '
                   'вход в аккаунт, голос и видео требуют проверки в приложении.')
+        def confirm(name):
+            z.stop(root)
+            z.write_json(root / 'config.json', dict(previous, strategy=name))
+            z.start(root)
+            rows = z.network_tests(root, quiet=True)
+            report['confirmation'].append(dict(strategy=name, rows=rows))
+            if complete(rows):
+                accept(name, rows)
+                return True
+            return False
+
         try:
             names = list(z.strategies(root))
             # Keep the current profile on ties; prefer a simple baseline next.
-            names = [n for n in dict.fromkeys([previous['strategy'], 'passthrough', 'tlsrec'] + names) if n in names]
+            names = [n for n in dict.fromkeys([previous['strategy'], 'passthrough', 'flowseal2-media',
+                                              'flowseal2-media-sni', 'tlsrec'] + names) if n in names]
             candidates = []
             for name in names:
                 print('Проверка профиля:', name, flush=True)
@@ -67,22 +79,25 @@ def select(root=z.ROOT):
                 if missing:
                     print('Не прошли:', ', '.join(missing), flush=True)
                 if complete(rows):
-                    candidates.append((name, rows))
+                    # The first perfect score already wins every ranking tie.
+                    # Confirm with the user's voice settings before committing.
+                    if (all(r.get('transfer_complete', r.get('application_ok')) is True for r in rows)
+                            and not any(rank(earlier) >= rank(rows) for _, earlier in candidates)):
+                        if confirm(name):
+                            return True
+                    else:
+                        candidates.append((name, rows))
             # Stable sorting preserves the tie preference above.
             candidates.sort(key=lambda item: rank(item[1]), reverse=True)
             for name, _ in candidates:
-                z.stop(root)
-                z.write_json(root / 'config.json', dict(previous, strategy=name))
-                z.start(root)
-                rows = z.network_tests(root, quiet=True)
-                report['confirmation'].append(dict(strategy=name, rows=rows))
-                if complete(rows):
-                    accept(name, rows)
+                if confirm(name):
                     return True
             from discord_recovery import recover
             if recover(root, previous, report, accept):
                 return True
             print('Ни один профиль не подтвердил все этапы подключения и обновления Discord.')
+            z.write_json(root / 'runtime' / 'strategy-selection.json',
+                         dict(schema=SCHEMA, accepted=False, selected=None))
             return False
         except BaseException as error:
             failure = error

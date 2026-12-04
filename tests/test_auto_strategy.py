@@ -96,6 +96,19 @@ class AutoStrategyTests(unittest.TestCase):
                 picker.select(self.root)
         stop.assert_not_called()
 
+    def test_perfect_candidate_confirms_immediately_with_voice_restored(self):
+        observed = []
+        def all_pass(*args, **kwargs):
+            cfg = z.config(self.root)
+            observed.append((cfg['strategy'], cfg['voice_udp']))
+            rows = self.rows([name for name, _ in z.targets(self.root)])
+            for row in rows:
+                if 'application_ok' not in row:
+                    row['transfer_complete'] = True
+            return rows
+        self.assertTrue(self.run_picker(all_pass))
+        self.assertEqual(observed, [(self.saved['strategy'], False), (self.saved['strategy'], True)])
+
     def test_tls_success_with_broken_websocket_cannot_win(self):
         def probe(*args, **kwargs):
             name = z.config(self.root)['strategy']
@@ -188,6 +201,19 @@ class AutostartDefaultsTests(unittest.TestCase):
             z.configure_install(self.root)
         select.assert_called_once_with(self.root)
         automatic.assert_called_once_with(True, self.root)
+
+    def test_unsuccessful_fresh_install_defers_autostart_until_confirmed(self):
+        with patch.object(z, 'PLIST', self.plist), patch.object(picker, 'select', return_value=False), \
+                patch.object(z, 'autostart') as automatic:
+            self.assertFalse(z.configure_install(self.root))
+            automatic.assert_not_called()
+        (self.root / 'runtime').mkdir(exist_ok=True)
+        z.write_json(self.root / 'runtime/strategy-selection.json',
+                     dict(schema=SCHEMA, accepted=True, selected=z.DEFAULTS['strategy']))
+        with patch.object(z, 'PLIST', self.plist), patch.object(picker, 'select', return_value=True), \
+                patch.object(z, 'autostart') as automatic:
+            self.assertTrue(z.select_and_start(self.root))
+            automatic.assert_called_once_with(True, self.root)
 
     def test_install_update_preserves_explicit_autostart_off(self):
         z.write_json(self.root / 'config.json', dict(z.DEFAULTS, autostart=False))
